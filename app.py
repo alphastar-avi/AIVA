@@ -1,0 +1,125 @@
+import os
+import subprocess
+import json
+import base64
+from flask import Flask, request, jsonify
+from flask_cors import CORS
+from gtts import gTTS
+
+# Initialize Flask app and enable CORS
+app = Flask(__name__)
+CORS(app)
+
+# Determine the correct command for Rhubarb based on the OS
+# On Windows, it's 'rhubarb.exe'. On macOS/Linux, it's './rhubarb'.
+RHUBARB_EXECUTABLE = './rhubarb'
+if os.name == 'nt':
+    RHUBARB_EXECUTABLE = 'rhubarb.exe'
+
+# Check if the Rhubarb executable exists
+if not os.path.exists(RHUBARB_EXECUTABLE):
+    print(f"ERROR: Rhubarb executable not found at '{RHUBARB_EXECUTABLE}'")
+    print("Please download it from https://github.com/DanielSWolf/rhubarb-lip-sync/releases and place it in this directory.")
+    # You might want to exit here in a real application
+    # exit()
+
+
+@app.route('/generate-speech', methods=['POST'])
+def generate_speech():
+    """
+    API endpoint to generate speech audio and lip-sync data from text.
+    Accepts a JSON payload with a "text" field.
+    Returns a JSON payload with base64 encoded audio and viseme data.
+    """
+    data = request.get_json()
+    if not data or 'text' not in data:
+        return jsonify({"error": "No text provided"}), 400
+
+    input_text = data['text']
+    
+    if not input_text.strip():
+        return jsonify({"error": "Text cannot be empty"}), 400
+    
+    # Define temporary file paths
+    temp_audio_mp3_path = "temp.mp3"
+    temp_audio_wav_path = "temp.wav"
+    temp_json_path = "temp.json"
+
+    try:
+        # 1. Generate speech using Google Text-to-Speech (gTTS)
+        print(f"Generating speech for text: {input_text}")
+        tts = gTTS(text=input_text, lang='en', tld='co.in', slow=False)
+        tts.save(temp_audio_mp3_path)
+        print("Speech generated successfully")
+
+        # Convert MP3 to WAV using ffmpeg
+        print("Converting MP3 to WAV...")
+        ffmpeg_command = [
+            "ffmpeg",
+            "-i", temp_audio_mp3_path,
+            temp_audio_wav_path,
+            "-y"  # Overwrite output file if it exists
+        ]
+        result = subprocess.run(ffmpeg_command, check=True, capture_output=True, text=True)
+        print("WAV conversion completed")
+
+        # 2. Run Rhubarb Lip Sync to generate viseme data
+        print("Generating lip-sync data...")
+        rhubarb_command = [
+            RHUBARB_EXECUTABLE,
+            "-f", "json",
+            temp_audio_wav_path,
+            "-o", temp_json_path
+        ]
+        result = subprocess.run(rhubarb_command, check=True, capture_output=True, text=True)
+        print("Lip-sync data generated successfully")
+
+        # 3. Read the generated viseme JSON file
+        with open(temp_json_path, 'r') as f:
+            viseme_data = json.load(f)
+
+        # 4. Read the audio file and encode it in Base64
+        with open(temp_audio_wav_path, 'rb') as f:
+            audio_bytes = f.read()
+            audio_base64 = base64.b64encode(audio_bytes).decode('utf-8')
+
+        # 5. Prepare the final JSON response
+        response_data = {
+            "audio_base64": audio_base64,
+            "visemes": viseme_data.get("mouthCues", [])
+        }
+
+        print(f"Response prepared with {len(viseme_data.get('mouthCues', []))} visemes")
+        return jsonify(response_data)
+
+    except FileNotFoundError:
+        return jsonify({"error": f"Rhubarb executable not found. Please ensure '{RHUBARB_EXECUTABLE}' is in the same directory."}), 500
+    except subprocess.CalledProcessError as e:
+        # This will catch errors from the Rhubarb tool itself
+        error_message = e.stderr or e.stdout
+        print(f"Subprocess Error: {error_message}")
+        return jsonify({"error": "Failed to process audio with external tools.", "details": error_message}), 500
+    except Exception as e:
+        print(f"An unexpected error occurred: {e}")
+        return jsonify({"error": "An internal server error occurred."}), 500
+    finally:
+        # 6. Clean up temporary files
+        for temp_file in [temp_audio_mp3_path, temp_audio_wav_path, temp_json_path]:
+            if os.path.exists(temp_file):
+                try:
+                    os.remove(temp_file)
+                except Exception as e:
+                    print(f"Warning: Could not remove temporary file {temp_file}: {e}")
+
+
+@app.route('/health', methods=['GET'])
+def health_check():
+    """Health check endpoint to verify the server is running"""
+    return jsonify({"status": "healthy", "rhubarb_available": os.path.exists(RHUBARB_EXECUTABLE)})
+
+
+if __name__ == '__main__':
+    print("Starting 3D Avatar Lip-Sync Server...")
+    print(f"Rhubarb executable: {RHUBARB_EXECUTABLE}")
+    print(f"Rhubarb available: {os.path.exists(RHUBARB_EXECUTABLE)}")
+    app.run(port=5001, debug=True, host='0.0.0.0')
