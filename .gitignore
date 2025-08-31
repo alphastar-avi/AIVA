@@ -38,6 +38,14 @@ temp.wav
 temp.json
 test_output.wav
 
+# Large binary files
+rhubarb
+Rhubarb-Lip-Sync-1.14.0-macOS/
+
+# Instructions and resources (not needed in repo)
+instructions.md
+res/
+
 # IDE
 .vscode/
 .idea/

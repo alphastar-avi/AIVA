@@ -615,6 +615,11 @@
                 return;
             }
 
+            // Prevent multiple rapid clicks
+            if (speakButton.disabled) {
+                return;
+            }
+
             // Initialize audio context on first user interaction
             if (!await initAudioContext()) {
                 return;
@@ -638,6 +643,12 @@
                     const errorData = await response.json();
                     const errorMessage = errorData.error || `Server responded with ${response.status}`;
                     console.error('Server error:', errorMessage);
+                    
+                    // Handle rate limiting
+                    if (response.status === 429) {
+                        throw new Error('Please wait a moment before trying again');
+                    }
+                    
                     throw new Error(errorMessage);
                 }
                 
@@ -711,12 +722,22 @@
                     errorMsg += 'Audio decoding failed.';
                 } else if (error.message.includes('start')) {
                     errorMsg += 'Audio playback failed.';
+                } else if (error.message.includes('wait a moment')) {
+                    errorMsg = error.message;
                 } else {
                     errorMsg += error.message;
                 }
                 
                 statusElement.textContent = errorMsg;
                 speakButton.disabled = false;
+                
+                // Re-enable button after a delay for rate limiting
+                if (error.message.includes('wait a moment')) {
+                    setTimeout(() => {
+                        speakButton.disabled = false;
+                        statusElement.textContent = 'Ready';
+                    }, 2000);
+                }
             }
         }
         
